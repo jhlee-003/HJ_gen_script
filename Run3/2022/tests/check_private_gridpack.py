@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check all 2022 mass configurations without CMSSW or job submission.
 
-Run: python3 2022/tests/check_private_gridpack.py
+Run: python3 Run3/2022/tests/check_private_gridpack.py
 Add --check-gridpacks to require all three real archives. Otherwise absent
 payloads are permitted while scripts are being prepared. Present archives are
 checked read-only. Mocked wrappers use temporary fixtures, never real CMS tools.

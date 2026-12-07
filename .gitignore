@@ -9,3 +9,5 @@
 **/logs/
 **/condor_output/
 /plots/*.png
+/Run2/thread[0-9]*/
+/Run2/gridpack_runtime/

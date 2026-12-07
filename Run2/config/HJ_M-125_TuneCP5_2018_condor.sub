@@ -1,0 +1,44 @@
+# Submit from Run2 after: mkdir -p logs/M125
+universe = vanilla
+notification = Never
+
+# Start with one complete pilot before increasing the production size.
+events_per_job = 10
+number_of_jobs = 1
+number_of_threads = 2
+job_offset = 0
+job_number_expression = $(Process) + $(job_offset) + 1
+job_number = $INT(job_number_expression)
+
+request_cpus = $(number_of_threads)
+request_memory = 5000
+request_disk = 8000000
++JobFlavour = "tomorrow"
++JobBatchName = "HJ_M125_2018"
+
+# One cluster-wide event log avoids the per-process AFS log-file warning.
+log = logs/M125/log_produce_hj_$(Cluster).log
+output = logs/M125/log_produce_hj_$(Cluster).$(Process).out
+error = logs/M125/log_produce_hj_$(Cluster).$(Process).err
+
+requirements = HasSingularity
++SingularityImage = "/cvmfs/unpacked.cern.ch/registry.hub.docker.com/cmssw/el7:x86_64"
+
+executable = condor_convert_wrapper.sh
+gridpack_file = HJ_el8_amd64_gcc11_CMSSW_13_2_5_HJ_MiNNLO_Run2_M125_Private.tgz
+nano_output_file = GluGluHtoZG_Zto2L_M-125_TuneCP5_13TeV_powhegMiNNLO-pythia8__RunIISummer20UL18__PrvGrid_NanoAODv9-106X_upgrade2018_realistic_v16_L1v1__privateProduction__condor-$(Cluster)__job-$(job_number).root
+arguments = $(Process) $(events_per_job) HJ_M-125_TuneCP5_2018_FullSim.env $(number_of_threads) $(job_offset) $(nano_output_file)
+transfer_executable = True
+transfer_input_files = ProduceHJ_M-125_TuneCP5_2018.sh, run_gridpack_el8.sh, config/HJ_M-125_TuneCP5_2018_FullSim.env, config/HJ_M-125_TuneCP5_2018_fragment.py, $(gridpack_file)
+
+should_transfer_files = YES
+when_to_transfer_output = ON_SUCCESS
+success_exit_code = 0
+transfer_output_files = $(nano_output_file)
+output_destination = root://eosuser.cern.ch//eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/2018/M125/
+MY.XRDCP_CREATE_DIR = True
+on_exit_hold = (ExitBySignal == True) || (ExitCode != 0)
+use_x509userproxy = True
+x509userproxy = $ENV(X509_USER_PROXY)
+
+queue $(number_of_jobs)

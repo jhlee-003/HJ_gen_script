@@ -87,7 +87,7 @@ CERN submit-side transforms may relocate stdout/stderr to EOS; query the actual
 
 On LXPLUS, with the usual CMS tools and a valid proxy:
 
-    cd ~/HJ_gen_script/2022
+    cd ~/HJ_gen_script/Run3/2022
     mkdir -p logs/M120 logs/M125 logs/M130
     export X509_USER_PROXY="$HOME/tmp/x509up"
     voms-proxy-info --file "$X509_USER_PROXY" --timeleft
