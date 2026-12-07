@@ -1,126 +1,205 @@
 # NanoAOD to baseline pico on lxplus
 
-The workflow follows the working DY structure, without truth matching:
+The workflow runs the existing nano2pico converter, keeps events passing the
+same baseline as before, and transfers one final pico per NanoAOD to EOS.
+There is no truth matching, merging, category/BDT selection, or branch slimming.
 
-| File | Role |
+## Directory-based command
+
+Run from `~/HJ_gen_script/tools/baseline`:
+
+```bash
+bash submit_baseline.sh INPUT_DIR OUTPUT_DIR [CAMPAIGN] [FILE_LIMIT] [--dry-run|--submit]
+```
+
+Only the input NanoAOD directory and output pico directory are required.
+Year and sample selectors are no longer command arguments. Supported inputs
+are 2022 HJ MiNNLO/central ggH POWHEG at M120/M125/M130 (NanoAODv12), and
+2018 UL central ggH POWHEG at M125 (NanoAODv9). Other Run-2 samples, including
+2018 HJ, are not enabled by this change.
+
+- `INPUT_DIR`: the existing NanoAOD directory, not an individual ROOT file.
+- `OUTPUT_DIR`: the chosen destination for the final baseline picos.
+- `CAMPAIGN`: optional unique label for submission files and logs. It defaults
+  to the output directory basename, for example `HJ_2022_M-130_pico`.
+- `FILE_LIMIT`: optional positive number of files, not events. It selects the
+  first N sorted inputs; omitting it selects all discovered files.
+- No mode flag: prepare files and normalization only.
+- `--dry-run`: prepare and check Condor submission syntax; no jobs execute.
+- `--submit`: prepare and submit the actual jobs.
+
+Input/output locations may be mounted absolute `/eos/user/...` or
+`/eos/cms/...` paths, or their matching `root://eosuser.cern.ch/...` and
+`root://eoscms.cern.ch/...` URLs. URLs still require the corresponding EOS
+mount for discovery and output checks. Arbitrary redirectors, credentials,
+query strings, spaces and submit-file delimiters are not accepted.
+
+The source and destination must be separate directories, neither containing
+the other. Existing campaign folders and ROOT files in the output directory
+are never overwritten. Use a fresh campaign label and an empty output path;
+do not delete an existing production just to rerun these examples.
+
+## Identify the sample safely
+
+The script infers year, Higgs mass and HJ-versus-central sample type from
+the input directory and selected NanoAOD basenames, never from the output name.
+The inferred dataset is printed before normalization and recorded in
+`normalization.json`; verify it before submitting.
+
+Recognized input conventions include:
+
+| Input example | Inferred sample |
 | --- | --- |
-| `setup_runtime.sh` | Load CMSSW_15_0_17 / el9_amd64_gcc12 and the existing nano2pico paths. |
-| `submit_baseline.sh` | Choose inputs, calculate common normalization for those selected files once, prepare one job per file, optionally submit. |
-| `baseline.sub` | Condor resources, input transfer, AFS logs and successful pico transfer to EOS. |
-| `run_baseline.sh` | Stage one file, run process_nano directly, select baseline events, save the pico. |
+| `/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/2022/M120` | HJ MiNNLO, 2022, M120 |
+| `/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/2022/M125` | HJ MiNNLO, 2022, M125 |
+| `/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/2022/M130` | HJ MiNNLO, 2022, M130 |
+| `/eos/user/j/junhyuk/ggH_qme_central/2022_M120` | Central POWHEG, 2022, M120 |
+| `/eos/user/j/junhyuk/ggH_qme_central/2022_M130` | Central POWHEG, 2022, M130 |
+| CMS EOS dataset path containing `Run3Summer22NanoAODv12/GluGluHtoZG_Zto2L_M-125_..._powheg-pythia8` | Central POWHEG, 2022, M125 |
+| CMS EOS dataset path containing `RunIISummer20UL18NanoAODv9/GluGluHToZG_ZToLL_M-125_TuneCP5_13TeV-powheg-pythia8` | Central POWHEG, 2018 UL, M125 |
 
-All generated lists, normalization JSONs, submit files and logs are under
-`tools/baseline/runs/CAMPAIGN/SAMPLE/`. No DAG, tarball packaging, checkout
-hash guards, provenance records, timestamp labels or extra Python worker.
+An input can be elsewhere if its path or original filenames identify the
+same supported production. UUID filenames are supported when their input
+directory identifies year, mass and generator. Ambiguous inputs, unsupported
+years/masses and conflicting mass/generator labels are rejected instead of
+being silently renamed. Naming checks are not a substitute for validating
+the true production provenance of the files.
 
-## Inputs and outputs
+The 2018 route also requires explicit UL18 and NanoAODv9 markers; a directory
+named only `2018_M125` cannot distinguish UL from pre-UL inputs. Its local alias
+preserves `GluGluHToZG_ZToLL_M-125_TuneCP5_13TeV-powheg-pythia8` and
+`RunIISummer20UL18NanoAODv9`, so nano2pico selects the 2018 UL settings rather
+than 2022 corrections or 13.6 TeV cross-section conventions. The worker's
+input path is `NanoAODv9/nano/2018/mc`, not `NanoAODv12/nano/2018/mc`.
 
-Only 2022 is configured. There is no Condor-cluster filtering. All HJ inputs
-below are private-gridpack samples; the mass points are processed separately.
+Discovery is bounded to **maxdepth 2** for every input: top-level ROOT files
+and one subdirectory level, not deeper folders. This replaces the former
+HJ-only maxdepth-1 rule. Point at a single mass directory, not the parent
+`2022` directory containing M120/M125/M130. There is no cluster-number filter
+or automatic skipping of existing outputs. Old `HJ`/`both` multi-sample
+selectors are removed: use separate invocations and output directories.
 
-| Sample | Inputs | Output |
-| --- | --- | --- |
-| HJ_M120 | All top-level ROOT files in `/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/2022/M120` (maxdepth 1) | `/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/pico/HJ_2022_M-120_pico` |
-| HJ_M125 | All top-level ROOT files in `/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/2022/M125` (maxdepth 1) | `/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/pico/HJ_2022_M-125_pico` |
-| HJ_M130 | All top-level ROOT files in `/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/2022/M130` (maxdepth 1) | `/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/pico/HJ_2022_M-130_pico` |
-| ggH_M120 | All ROOT files at maxdepth 2 under `/eos/user/j/junhyuk/ggH_qme_central/2022_M120` | `/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/pico/ggH_2022_M-120_pico` |
-| ggH_M130 | All ROOT files at maxdepth 2 under `/eos/user/j/junhyuk/ggH_qme_central/2022_M130` | `/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/pico/ggH_2022_M-130_pico` |
-| ggH | All ROOT files at maxdepth 2 under `/eos/cms/store/mc/Run3Summer22NanoAODv12/GluGluHtoZG_Zto2L_M-125_TuneCP5_13p6TeV_powheg-pythia8/NANOAODSIM/130X_mcRun3_2022_realistic_v5-v2` | `/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/pico/ggH_2022_M-125_pico` |
+## Example: HJ M130
 
-`HJ` now selects all three HJ masses (`HJ_M120`, `HJ_M125`, `HJ_M130`), not
-top-level files in `2022/`. Use a mass-specific choice to process just one.
-The legacy `HJPrvGrid` choice is an alias for `HJ_M125`, using the new paths
-above, not the retired `2022-PrvGrid` directory. `both` selects `HJ_M125` and
-the central M125 `ggH` sample only. Central M120 and M130 are selected explicitly
-with `ggH_M120` and `ggH_M130`; neither is added to `HJ` or `both`. The old
-central-gridpack sample in `2022-test` is not selected by these commands.
+With a valid proxy and an empty destination:
 
-Discovery requires the EOS mounts on lxplus. Condor stages input files over
-XRootD into worker scratch. UUID filenames get a local parser-compatible
-dataset/year alias; the original files on EOS are not renamed.
+```bash
+cd ~/HJ_gen_script/tools/baseline
+export X509_USER_PROXY="$HOME/tmp/x509up"
+unset XrdSecPROTOCOL
 
-For each HJ mass, the parser alias uses the matching `GluGluHtoZG_Zto2L_M-MASS`
-MiNNLO dataset prefix and contains `__PrvGrid`. Files with an explicit different
-`_M-MASS_` token in their basename are rejected before normalization. Do not
-point this workflow at a mixed-mass directory or increase discovery depth to
-combine the three mass folders.
+bash submit_baseline.sh \
+  /eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/2022/M130 \
+  /eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/pico/HJ_2022_M-130_pico \
+  --dry-run
+```
 
-For example, M120 outputs are named `pico_baseline_HJ_2022_M-120_<id>.root`,
-preparation/log files are under `runs/CAMPAIGN/HJ_M120/`, and the Condor batch
-name is `baseline_HJ_M120_2022`. M125 and M130 follow the same convention.
-Normalization JSONs, job lists, output paths and batch labels are distinct for
-every mass. Plotter configurations are not changed by this baseline revision.
+The default campaign is `HJ_2022_M-130_pico`. After the dry-run succeeds:
 
-Only the final baseline pico is transferred to EOS. NanoAODs and raw picos
-are temporary scratch files. stdout/stderr return to AFS at job completion,
-not by streaming (which CERN batch does not permit). Modern HTCondor also
-returns these diagnostic logs on failure with `ON_SUCCESS`; only a successful
-baseline pico is sent to EOS.
+```bash
+condor_submit runs/HJ_2022_M-130_pico/baseline.sub
+```
 
-## Baseline and normalization
+The new run layout is `runs/CAMPAIGN/`, without an extra sample subdirectory.
+Old prepared campaigns keep their previous layout; do not mix their submit
+files or normalization JSONs with a new campaign.
 
-The [nano2pico README](https://github.com/richstu/nano2pico/blob/htozgamma_sequoia_v1/README.md#higgs-to-z-gamma-related-variables)
-and working DY workflow use:
+For a limited central M120 sample with an explicit campaign label:
+
+```bash
+bash submit_baseline.sh \
+  /eos/user/j/junhyuk/ggH_qme_central/2022_M120 \
+  /eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/pico/ggH_2022_M-120_pico \
+  ggh_m120_check 100 --dry-run
+
+condor_submit runs/ggh_m120_check/baseline.sub
+```
+
+Do not run `--submit` on the same campaign after a dry-run: submit the
+already-prepared `baseline.sub` as above. To prepare and submit in one step,
+use `--submit` instead of `--dry-run` on the first invocation. A dry-run checks
+submission syntax, not CMSSW, EOS access from workers or physics validity.
+
+## Example: central ggH 2018 UL M125
+
+After updating the repository, export the usual proxy and run:
+
+```bash
+cd ~/HJ_gen_script/tools/baseline
+export X509_USER_PROXY="$HOME/tmp/x509up"
+unset XrdSecPROTOCOL
+
+bash submit_baseline.sh \
+  /eos/cms/store/mc/RunIISummer20UL18NanoAODv9/GluGluHToZG_ZToLL_M-125_TuneCP5_13TeV-powheg-pythia8/NANOAODSIM/106X_upgrade2018_realistic_v16_L1v1-v1 \
+  /eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/pico/ggH_2018_M-125_pico \
+  --dry-run
+
+# Only after successful preparation and dry-run:
+condor_submit runs/ggH_2018_M-125_pico/baseline.sub
+```
+
+With no file limit, this normalizes and processes all ROOT files within
+maxdepth 2 of the supplied dataset directory. The output directory must not
+already contain ROOT files. The inferred sample/batch label is `ggH_M125` /
+`baseline_ggH_M125_2018`, and output names start with
+`pico_baseline_ggH_2018_M-125_`. 2018 and 2022 normalization are never combined.
+The existing signed-weight and nine-scale-entry metadata checks still apply;
+if preparation rejects this real dataset's metadata, inspect it rather than
+inventing missing scale weights. A real CERN conversion is not covered by
+the local offline fixtures.
+
+## Conversion, baseline and normalization
+
+Preparation reads `Runs` metadata from exactly the selected inputs and
+calculates their common signed `genEventSumw` and nine `LHEScaleSumw` sums.
+All generated events in those files contribute BEFORE baseline cuts.
+Unselected files are not opened for normalization. Missing, nonfinite, zero
+or non-nine metadata stops preparation. Independently normalized subsets
+must not simply be appended as one yield sample.
+
+Each Condor job stages one NanoAOD and the common normalization JSON into
+worker scratch. A parser-compatible, mass-specific POWHEG or MiNNLO filename
+is used locally; the source file is not renamed. The worker calls the
+existing `run/process_nano.exe` with `--nent -1` and `--norm`, then keeps:
 
 ```text
 use_event && (zg_cutBitMap==3582 || zg_cutBitMap==3583 ||
               zg_cutBitMap==3070 || zg_cutBitMap==3071)
 ```
 
-Both states of the data-blinding bit are accepted, retaining the Higgs mass
-region for MC. No truth matching, category/BDT selection, merging or branch
-slimming is added. All existing pico branches and weights are retained.
-Conversion uses `--nent -1`, without `--skim`.
+Both states of the blinding bit are accepted for MC. All pico branches and
+stored weights, including nano2pico's `w_nnlo`, are retained unchanged.
+This revision changes submission arguments and sample identification, not
+the converter, baseline cuts, corrections or cross-section prescriptions.
 
-Before submission, files are sorted and `FILE_LIMIT`, if supplied, selects
-the first N inputs. Normalization reads the Runs metadata of exactly those
-selected files, separately for every HJ mass and for ggH. It sums the signed `genEventSumw`
-and the nine `LHEScaleSumw` entries in the same schema as upstream
-`find_normalization.py`. These sums cover all generated events in the selected
-NanoAOD files BEFORE baseline cuts, not only the surviving pico events.
-This preserves the baseline selection efficiency. With no limit, all
-discovered inputs are selected and normalized together.
+Picos are named `pico_baseline_HJ_2022_M-130_<id>.root`, for example, or
+`pico_baseline_ggH_2022_M-120_<id>.root`. The ID comes from the source URL.
+The generated submit header supplies the inferred year/sample, and the
+batch name remains mass-specific (for example `baseline_HJ_M130_2022`).
 
-`inputs.txt` and `jobs.tsv` describe the same selected input set. Unselected
-files are not opened for normalization. Missing, nonfinite, zero or non-nine
-metadata stops preparation. Workers use these common selected-input sums via
-`--norm`; they only adapt the directory key required by process_nano.
+Only final picos are transferred to the chosen EOS directory. NanoAODs and
+raw picos are temporary worker-scratch files. stdout/stderr and Condor
+event logs are stored under `runs/CAMPAIGN/logs/`, not streamed.
 
-A limited submission is now an independently normalized subset, not a partial
-production carrying full-directory normalization. Do not combine picos from
-separately normalized subsets as one yield sample; select the complete desired
-input set in one campaign so all its jobs share the same normalization. Old
-prepared campaigns and picos retain their old normalization and must be
-regenerated to use this behavior.
+## Runtime and proxy
 
-For yield/systematics analysis, review upstream's Higgs NNLO reweighting and
-LHE weight conventions for MiNNLO; this workflow preserves upstream behavior.
-
-## Setup once
-
-Run on normal lxplus, not an EosSubmit-only schedd. The existing checkout is
-`/afs/cern.ch/user/j/junhyuk/nano2pico_sequoia_v1`; use its intended
-`htozgamma_sequoia_v1` sources. The setup uses your existing CMSSW project
-and SCons installation.
+The setup still uses your existing
+`/afs/cern.ch/user/j/junhyuk/nano2pico_sequoia_v1` checkout and
+`CMSSW_15_0_17` / `el9_amd64_gcc12`. Build once if needed:
 
 ```bash
 cd ~/HJ_gen_script/tools/baseline
 source setup_runtime.sh
 cd "$NANO2PICO_DIR"
 scons -j2
-cd ~/HJ_gen_script/tools/baseline
 ```
 
-Skip the build if the current sources are already built in this runtime.
-Like DY, the worker calls the existing `run/process_nano.exe` directly and
-runs from the checkout to find correction data. Keep this checkout and the
-baseline helper files unchanged while jobs are queued/running. If the
-launcher cannot find a build on a worker, its stderr will report that error;
-this workflow does not package or rebuild the converter per job.
+Workers execute from that shared checkout to find relative correction data;
+software is not packaged or rebuilt per job. Keep the checkout and baseline
+helpers unchanged while jobs are queued/running. Intermediate processing
+is local, but workers still access shared AFS scripts/software.
 
-## Proxy
-
-Use an AFS path, never a login node's `/tmp`:
+Use a persistent AFS proxy, not a login node's `/tmp`:
 
 ```bash
 mkdir -p "$HOME/tmp"
@@ -129,148 +208,23 @@ export X509_USER_PROXY="$HOME/tmp/x509up"
 voms-proxy-init --voms cms --valid 168:00 --out "$X509_USER_PROXY"
 ```
 
-Export this same path in every submitting shell, and renew it there before
-expiry. Preparation requires at least 30 minutes remaining; for production,
-ensure the lifetime covers queue time and execution.
+Export the path in every submitting shell and renew before expiry.
+Preparation requires at least 30 minutes remaining; production needs enough
+lifetime for queueing and execution. Do not force `XrdSecPROTOCOL=gsi`.
 
-Do not force `XrdSecPROTOCOL=gsi`: EOS redirects may negotiate other
-authentication protocols. If an old setup exported it, run
-`unset XrdSecPROTOCOL` before preparation/submission.
+## Files and offline checks
 
-## Prepare, dry-run, submit
-
-Syntax: `bash submit_baseline.sh YEAR SAMPLE CAMPAIGN [FILE_LIMIT] [--dry-run|--submit]`.
-`SAMPLE` is `HJ`, `HJ_M120`, `HJ_M125`, `HJ_M130`, `HJPrvGrid`, `ggH_M120`, `ggH_M130`, `ggH`, or `both`.
-Without a flag, it only prepares. Each invocation needs a new campaign name.
-
-```bash
-cd ~/HJ_gen_script/tools/baseline
-
-# One-file pilot per HJ mass; normalize only that mass's selected input file.
-bash submit_baseline.sh 2022 HJ pilot_2022 1 --dry-run
-
-# Submit those already-prepared jobs, without repeating normalization.
-condor_submit runs/pilot_2022/HJ_M120/baseline.sub
-condor_submit runs/pilot_2022/HJ_M125/baseline.sub
-condor_submit runs/pilot_2022/HJ_M130/baseline.sub
-condor_q
-```
-
-For an M120 HJ sample consisting of 100 files, with an empty M120 pico output directory:
+| File | Role |
+| --- | --- |
+| `submit_baseline.sh` | Directory interface, metadata inference, normalization, manifests and submission. |
+| `baseline.sub` | Condor resource/transfer settings and mass-specific batch label. |
+| `run_baseline.sh` | Existing per-file conversion and baseline selection, unchanged. |
+| `setup_runtime.sh` | Existing CMSSW/nano2pico setup, unchanged. |
 
 ```bash
-bash submit_baseline.sh 2022 HJ_M120 selected100_m120_2022 100 --dry-run
-condor_submit runs/selected100_m120_2022/HJ_M120/baseline.sub
-```
-
-This uses the same 100 selected inputs for normalization and conversion.
-
-### All three HJ masses
-
-With the usual proxy exported and all three HJ pico output directories empty:
-
-```bash
-cd ~/HJ_gen_script/tools/baseline
-
-# No file limit: prepare every top-level input within each mass directory.
-bash submit_baseline.sh 2022 HJ production_2022 --dry-run
-condor_submit runs/production_2022/HJ_M120/baseline.sub
-condor_submit runs/production_2022/HJ_M125/baseline.sub
-condor_submit runs/production_2022/HJ_M130/baseline.sub
-```
-
-`FILE_LIMIT` applies independently to each selected mass. Thus `HJ ... 100`
-prepares up to 100 inputs per mass (up to 300 jobs), not 100 inputs pooled
-across masses. Each mass receives its own common normalization from its
-selected NanoAODs BEFORE baseline cuts. Preparation finishes for every
-requested mass/sample before any jobs are submitted.
-
-If M125 is already processed, keep those picos and select `HJ_M120` and
-`HJ_M130` with separate new campaign names instead of requesting `HJ`. The
-workflow does not delete, overwrite or skip existing ROOT outputs.
-
-The converter, baseline expression, runtime setup and stored pico weights
-(including nano2pico's `w_nnlo` behavior) are unchanged. Correct mass aliases
-are passed to nano2pico for sample recognition and cross-section lookup;
-the scripts do not override its mass-dependent cross sections or corrections.
-Check each mass's real pilot and weights using the installed nano2pico build
-before a physics-yield analysis.
-
-A dry-run validates submit syntax, not the converter, EOS I/O or physics.
-Check the real pilot for each requested mass/sample before proceeding.
-
-### Central ggH M120
-
-Use a new campaign name and an empty `ggH_2022_M-120_pico` output directory:
-
-```bash
-cd ~/HJ_gen_script/tools/baseline
-export X509_USER_PROXY="$HOME/tmp/x509up"
-unset XrdSecPROTOCOL
-
-# All selected central M120 inputs; no HJ files participate.
-bash submit_baseline.sh 2022 ggH_M120 ggh_m120_baseline_2022 --dry-run
-condor_submit runs/ggh_m120_baseline_2022/ggH_M120/baseline.sub
-```
-
-Discovery includes top-level ROOT files and one subdirectory level (maxdepth 2),
-not deeper folders. UUID basenames are supported: the worker uses a local
-M120 POWHEG alias without `__PrvGrid` or MiNNLO markers, leaving the source
-filenames unchanged. The common normalization uses all events in exactly the
-selected central M120 files before baseline cuts. Add `1` before `--dry-run`
-for a one-file pilot, or another positive file limit for an independent subset.
-
-Outputs are named `pico_baseline_ggH_2022_M-120_<id>.root`; manifests and logs
-are under `runs/CAMPAIGN/ggH_M120/`, with batch name `baseline_ggH_M120_2022`.
-The baseline cut and nano2pico's stored weights are unchanged; in particular,
-the central sample retains its normal `w_nnlo` factor. The existing HJ mass
-routes and central M125 `ggH` route are not redirected by this addition.
-
-### Central ggH M130
-
-The M130 route uses the matching input directory
-`/eos/user/j/junhyuk/ggH_qme_central/2022_M130` and writes to
-`/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/pico/ggH_2022_M-130_pico`.
-With a new campaign name, a valid proxy and an empty M130 output directory:
-
-```bash
-bash submit_baseline.sh 2022 ggH_M130 ggh_m130_baseline_2022 --dry-run
-condor_submit runs/ggh_m130_baseline_2022/ggH_M130/baseline.sub
-```
-
-It uses the same maxdepth-2 discovery, UUID alias handling, baseline and weight
-prescriptions as central M120, but with M130 POWHEG dataset aliases and its own
-normalization. Outputs are `pico_baseline_ggH_2022_M-130_<id>.root`; manifests and
-logs are under `runs/CAMPAIGN/ggH_M130/`, with batch name
-`baseline_ggH_M130_2022`. No M120 or HJ files participate in this normalization.
-
-If CERN rejects `stream_output` / `stream_error` in an old prepared submit
-file, remove those lines from both that file and the template. Reuse the
-existing normalization JSON and job list; do not repeat preparation.
-
-```bash
-# Alternative: prepare and immediately submit all three HJ masses.
-# Use this instead of, not after, the preparation/submission example above.
-bash submit_baseline.sh 2022 HJ production_direct_2022 --submit
-```
-
-Preparation refuses an output directory that already contains ROOT files.
-Archive/remove pilot outputs before full production, or edit the output
-directory constants to fresh paths. Do not submit overlapping campaigns
-for the same sample/output path. No existing pico is skipped or overwritten.
-
-For a failed job, inspect `runs/CAMPAIGN/SAMPLE/logs/baseline_CLUSTER.PROC.err`
-and `condor_q -hold -af ClusterId ProcId HoldReasonCode HoldReason`.
-After fixing a transient issue, release the held job using its exact ID;
-do not rerun preparation into an existing campaign. To retry under changed
-code, remove the old jobs and prepare a fresh campaign/output set.
-
-## Offline checks
-
-```bash
-for script in tools/baseline/*.sh; do bash -n "$script" || exit; done
 python3 tools/baseline/tests/test_baseline.py
 ```
 
-ROOT-dependent tests skip if PyROOT is unavailable. These checks do not submit
-jobs or access CERN services; an lxplus pilot is still required.
+Tests use temporary fixtures, not CERN services. ROOT-dependent checks skip
+when PyROOT is unavailable. A real pilot and weight/physics checks are still
+required for a new production.

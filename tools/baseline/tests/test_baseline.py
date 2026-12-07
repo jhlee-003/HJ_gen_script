@@ -15,6 +15,9 @@ import unittest
 from unittest.mock import patch
 
 HELPER = Path(__file__).resolve().parents[1]
+UL18_DATASET = "GluGluHToZG_ZToLL_M-125_TuneCP5_13TeV-powheg-pythia8"
+UL18_INPUT = ("/eos/cms/store/mc/RunIISummer20UL18NanoAODv9/" + UL18_DATASET +
+              "/NANOAODSIM/106X_upgrade2018_realistic_v16_L1v1-v1")
 try:
     import ROOT
     ROOT.gROOT.SetBatch(True)
@@ -51,55 +54,97 @@ class BaselineTests(unittest.TestCase):
         self.assertNotIn("stream_error =", text)
         self.assertNotIn("export XrdSecPROTOCOL=gsi", (HELPER / "setup_runtime.sh").read_text())
 
-    def test_sample_routes_keep_masses_separate(self):
-        script = (HELPER / "submit_baseline.sh").read_text()
-        routing = script.split('    case "$SAMPLE" in\n', 1)[1].split('\n    esac', 1)[0]
-        command = ('SAMPLE="$1"\ncase "$SAMPLE" in\n' + routing +
-                   '\nesac\nprintf "%s\\n" "$INPUT_DIR" "$INPUT_HOST" "$MAXDEPTH" "$DATASET" "$OUTPUT_DIR"')
-        base = "/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD"
-        routes = {}
-        for sample in ("HJ_M120", "HJ_M125", "HJ_M130", "ggH_M120", "ggH_M130", "ggH"):
-            result = subprocess.run(["bash", "-eu", "-c", command, "fixture", sample],
-                                    capture_output=True, text=True, check=True)
-            routes[sample] = result.stdout.splitlines()
-        for mass in (120, 125, 130):
-            self.assertEqual(routes[f"HJ_M{mass}"], [base + f"/2022/M{mass}", "root://eosuser.cern.ch", "1",
-                             f"GluGluHtoZG_Zto2L_M-{mass}_TuneCP5_13p6TeV_powhegMiNNLO-pythia8",
-                             base + f"/pico/HJ_2022_M-{mass}_pico"])
-        self.assertEqual(routes["ggH"][0], "/eos/cms/store/mc/Run3Summer22NanoAODv12/"
-                         "GluGluHtoZG_Zto2L_M-125_TuneCP5_13p6TeV_powheg-pythia8/"
-                         "NANOAODSIM/130X_mcRun3_2022_realistic_v5-v2")
-        self.assertEqual(routes["ggH"][1:3], ["root://eoscms.cern.ch", "2"])
-        self.assertEqual(routes["ggH"][4], base + "/pico/ggH_2022_M-125_pico")
-        for mass in (120, 130):
-            self.assertEqual(routes[f"ggH_M{mass}"], [f"/eos/user/j/junhyuk/ggH_qme_central/2022_M{mass}",
-                             "root://eosuser.cern.ch", "2",
-                             f"GluGluHtoZG_Zto2L_M-{mass}_TuneCP5_13p6TeV_powheg-pythia8",
-                             base + f"/pico/ggH_2022_M-{mass}_pico"])
-        self.assertEqual(len({route[0] for route in routes.values()}), 6)
-        self.assertEqual(len({route[4] for route in routes.values()}), 6)
-        self.assertIn('+JobBatchName = "baseline_$(SAMPLE)_$(YEAR)"',
-                      (HELPER / "baseline.sub").read_text())
+    def preparation_parts(self):
+        code = embedded((HELPER / "submit_baseline.sh").read_text(), "PREPARE")
+        assignment = "input_location, output_location, run_dir, helper, limit = sys.argv[1:]"
+        prelude, driver = code.split(assignment, 1)
+        return prelude, assignment + driver
 
-    def test_sample_expansion_and_legacy_alias(self):
+    def preparation_helpers(self):
+        prelude, _ = self.preparation_parts()
+        namespace = {}
+        with patch.dict(sys.modules, ROOT=SimpleNamespace()):
+            exec(compile(prelude, "<preparation helpers>", "exec"), namespace)
+        return namespace
+
+    def test_cli_directories_and_optional_arguments(self):
         script = (HELPER / "submit_baseline.sh").read_text()
-        selection = script.split('case "$SAMPLE" in\n', 1)[1].split('\nesac', 1)[0]
-        command = ('SAMPLE="$1"\ncase "$SAMPLE" in\n' + selection +
-                   '\nesac\nprintf "%s\\n" "${SAMPLES[@]}"')
-        for request, expected in {
-                "HJ": ["HJ_M120", "HJ_M125", "HJ_M130"],
-                "HJPrvGrid": ["HJ_M125"], "both": ["HJ_M125", "ggH"],
-                "HJ_M120": ["HJ_M120"], "HJ_M125": ["HJ_M125"],
-                "HJ_M130": ["HJ_M130"], "ggH_M120": ["ggH_M120"],
-                "ggH_M130": ["ggH_M130"], "ggH": ["ggH"]}.items():
-            with self.subTest(request=request):
-                result = subprocess.run(["bash", "-eu", "-c", command, "fixture", request],
+        parser = script.split('\nHELPER_DIR=', 1)[0]
+        parser += '\nprintf "%s\\n" "$INPUT_LOCATION" "$OUTPUT_LOCATION" "$CAMPAIGN" "$LIMIT" "$MODE"\n'
+        source = "/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/2022/M130"
+        output = "/eos/user/j/junhyuk/pico/HJ_2022_M-130_pico/"
+        for options, expected in [([], ["HJ_2022_M-130_pico", "0", "prepare"]),
+                                  (["100", "--dry-run"], ["HJ_2022_M-130_pico", "100", "dry-run"]),
+                                  (["pilot", "1", "--submit"], ["pilot", "1", "submit"])]:
+            with self.subTest(options=options):
+                result = subprocess.run(["bash", "-c", parser, "fixture", source, output] + options,
                                         capture_output=True, text=True, check=True)
-                self.assertEqual(result.stdout.splitlines(), expected)
-        rejected = subprocess.run(["bash", "-eu", "-c", command, "fixture", "HJ_M140"],
-                                  capture_output=True, text=True)
-        self.assertEqual(rejected.returncode, 2)
-        self.assertIn("unsupported sample", rejected.stderr)
+                self.assertEqual(result.stdout.splitlines(), [source, output] + expected)
+        for options in (["0"], ["1", "2"], ["--dry-run", "--submit"], ["--unknown"], ["../bad"]):
+            rejected = subprocess.run(["bash", "-c", parser, "fixture", source, output] + list(options),
+                                      capture_output=True, text=True)
+            self.assertNotEqual(rejected.returncode, 0)
+
+    def test_eos_filesystem_paths_and_urls(self):
+        locate = self.preparation_helpers()["eos_location"]
+        for path, endpoint in (("/eos/user/j/junhyuk/nano", "eosuser.cern.ch"),
+                               ("/eos/cms/store/mc/nano", "eoscms.cern.ch")):
+            expected = (Path(path), "root://" + endpoint)
+            self.assertEqual(locate(path + "/"), expected)
+            self.assertEqual(locate("root://" + endpoint + "/" + path), expected)
+            self.assertEqual(locate("root://" + endpoint + ":1094/" + path), expected)
+        for value in ("relative/path", "/tmp/not_eos", "/eos/user/../../tmp",
+                      "root://eoscms.cern.ch//eos/user/j/junhyuk/nano", "/eos/user/j/a b",
+                      "root://eosuser.cern.ch//eos/user/j/nano?token=secret", "/eos/user/j/$(unsafe)"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                locate(value)
+
+    def test_metadata_inference_for_known_inputs(self):
+        infer = self.preparation_helpers()["infer_sample"]
+        base = "/eos/user/j/junhyuk"
+        for mass in (120, 125, 130):
+            year, sample, dataset, tag = infer(base + f"/ggF_MiNNLO_NanoAOD/2022/M{mass}", ["uuid.root"])
+            self.assertEqual((year, sample, tag), ("2022", f"HJ_M{mass}", "__PrvGrid"))
+            self.assertEqual(dataset, f"GluGluHtoZG_Zto2L_M-{mass}_TuneCP5_13p6TeV_powhegMiNNLO-pythia8")
+            year, sample, dataset, tag = infer(base + f"/ggH_qme_central/2022_M{mass}", ["uuid.root"])
+            self.assertEqual((year, sample, tag), ("2022", f"ggH_M{mass}", ""))
+            self.assertEqual(dataset, f"GluGluHtoZG_Zto2L_M-{mass}_TuneCP5_13p6TeV_powheg-pythia8")
+        dataset = "GluGluHtoZG_Zto2L_M-125_TuneCP5_13p6TeV_powheg-pythia8"
+        result = infer("/eos/cms/store/mc/Run3Summer22NanoAODv12/" + dataset +
+                       "/NANOAODSIM/130X_mcRun3_2022_realistic_v5-v2", ["uuid.root"])
+        self.assertEqual(result, ("2022", "ggH_M125", dataset, ""))
+
+    def test_metadata_can_come_from_filenames(self):
+        infer = self.preparation_helpers()["infer_sample"]
+        result = infer("/eos/user/j/junhyuk/arbitrary_input", [
+            "GluGluHtoZG_Zto2L_M-130_TuneCP5_13p6TeV_powhegMiNNLO-pythia8__Run3Summer22__PrvGrid.root"])
+        self.assertEqual((result[0], result[1], result[3]), ("2022", "HJ_M130", "__PrvGrid"))
+
+    def test_2018_ul_central_metadata(self):
+        infer = self.preparation_helpers()["infer_sample"]
+        self.assertEqual(infer(UL18_INPUT, ["37ab017b-6b6b-4451-a9cc-f316e27edd50.root"]),
+                         ("2018", "ggH_M125", UL18_DATASET, ""))
+        for path in (UL18_INPUT.replace("NanoAODv9", "NanoAODv12"),
+                     UL18_INPUT.replace("M-125", "M-130"),
+                     UL18_INPUT.replace("RunIISummer20UL18", "RunIIAutumn18"),
+                     UL18_INPUT.replace("powheg-pythia8", "powhegMiNNLO-pythia8")):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                infer(path, ["uuid.root"])
+
+    def test_ambiguous_mixed_or_unsupported_inputs_rejected(self):
+        infer = self.preparation_helpers()["infer_sample"]
+        for path, names in [
+                ("/eos/user/j/junhyuk/nano", ["uuid.root"]),
+                ("/eos/user/j/junhyuk/2022/M130", ["uuid.root"]),
+                ("/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/2018/M125", ["uuid.root"]),
+                ("/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/2022/M140", ["uuid.root"]),
+                ("/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/2022EE/M125", ["Run3Summer22EE_NanoAODv12.root"]),
+                ("/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/2022/M125", ["RunIISummer20UL18NanoAODv9.root"]),
+                ("/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/2022/M125", ["Run3Summer22NanoAODv11.root"]),
+                ("/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/2022/M130", ["other_M-120_test.root"]),
+                ("/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/2022/M130", ["sample_powheg-pythia8.root"])]:
+            with self.subTest(path=path, names=names), self.assertRaises(ValueError):
+                infer(path, names)
 
     def test_json_directory_key_adaptation(self):
         code = embedded((HELPER / "run_baseline.sh").read_text(), "NORM")
@@ -115,12 +160,22 @@ class BaselineTests(unittest.TestCase):
         with patch.object(sys, "argv", argv), self.assertRaises(SystemExit):
             exec(compile(code, "<worker normalization>", "exec"), {})
 
-    def prepare_fixture(self, depth=2, limit=1, existing=False, bad=None, bad_index=0,
-                        sample="ggH", filenames=None, first_sum=5):
-        inputs, output, run, helper = [self.base / name for name in ("nano", "pico", "run", "helper")]
-        for path in (inputs, output, run, helper):
+    def prepare_fixture(self, limit=1, existing=False, bad=None, bad_index=0,
+                        sample="ggH", filenames=None, first_sum=5, overlap=False, run_exists=False, year="2022"):
+        mass = sample.split("_M", 1)[1] if "_M" in sample else "125"
+        source_name = (f"ggF_MiNNLO_NanoAOD/2022/M{mass}" if sample.startswith("HJ_M")
+                       else f"ggH_qme_central/2022_M{mass}")
+        if year == "2018":
+            source_name = "RunIISummer20UL18NanoAODv9/" + UL18_DATASET
+        inputs = self.base / source_name
+        inputs.mkdir(parents=True)
+        output, run, helper = [self.base / name for name in ("pico", "run", "helper")]
+        for path in (inputs, output, helper):
             path.mkdir(exist_ok=True)
         (helper / "baseline.sub").write_text((HELPER / "baseline.sub").read_text())
+        if run_exists:
+            run.mkdir()
+            (run / "normalization.json").write_text("existing campaign must be preserved")
         filenames = filenames or ["a.root", "child/b.root", "child/deeper/c.root"]
         files = [inputs / name for name in filenames]
         records = {}
@@ -146,14 +201,14 @@ class BaselineTests(unittest.TestCase):
                                TFile=SimpleNamespace(Open=lambda url, mode: self.opened.append(url) or records[url]))
         if existing:
             (output / "old.root").touch()
-        mass = sample.split("_M", 1)[1] if sample.startswith(("HJ_M", "ggH_M")) else "125"
-        generator = "powhegMiNNLO-pythia8" if sample.startswith("HJ_M") else "powheg-pythia8"
-        argv = ["-", "2022", sample, str(inputs), "root://fixture", str(depth),
-                f"GluGluHtoZG_Zto2L_M-{mass}_TuneCP5_13p6TeV_" + generator,
-                str(output), str(run), str(helper), str(limit)]
-        code = embedded((HELPER / "submit_baseline.sh").read_text(), "PREPARE")
+        argv = ["-", str(inputs), str(output), str(run), str(helper), str(limit)]
+        prelude, driver = self.preparation_parts()
+        namespace = {}
         with patch.dict(sys.modules, ROOT=fake), patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()):
-            exec(compile(code, "<sample preparation>", "exec"), {})
+            exec(compile(prelude, "<preparation helpers>", "exec"), namespace)
+            # Only map EOS access to fixture paths; discovery, inference and sums run unchanged.
+            namespace["eos_location"] = lambda value: (inputs if overlap else Path(value), "root://fixture")
+            exec(compile(driver, "<sample preparation>", "exec"), namespace)
         return run
 
     def test_normalize_selected_files_only(self):
@@ -168,7 +223,25 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual([row.split("\t")[0] for row in rows], inputs)
         self.assertIn("Run3Summer22NanoAODv12", rows[0])
-        self.assertIn("pico_baseline_ggH2022_", rows[0])
+        self.assertIn("pico_baseline_ggH_2022_M-125_", rows[0])
+
+    def test_2018_ul_preparation_preserves_year_version_and_dataset(self):
+        run = self.prepare_fixture(year="2018", limit=0)
+        norm = json.loads((run / "normalization.json").read_text())
+        self.assertEqual((norm["year"], norm["sample"], norm["dataset"]),
+                         ("2018", "ggH_M125", UL18_DATASET))
+        self.assertEqual(norm["weights"]["genEventSumw"], 13)
+        self.assertEqual([norm["weights"][f"LHEScaleSumw{i}"] for i in range(9)], [3] * 9)
+        rows = [line.split("\t") for line in (run / "jobs.tsv").read_text().splitlines()]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(self.opened, [row[0] for row in rows])
+        for row in rows:
+            self.assertTrue(row[2].startswith(UL18_DATASET + "__RunIISummer20UL18NanoAODv9__"))
+            self.assertNotIn("Run3Summer22", row[2])
+            self.assertNotIn("NanoAODv12", row[2])
+            self.assertNotIn("13p6TeV", row[2])
+            self.assertTrue(row[3].startswith("pico_baseline_ggH_2018_M-125_"))
+        self.assertIn("YEAR = 2018\nSAMPLE = ggH_M125\n", (run / "baseline.sub").read_text())
 
     def test_private_gridpack_mass_labels_and_independent_normalization(self):
         preparations = []
@@ -176,7 +249,7 @@ class BaselineTests(unittest.TestCase):
             directory = self.base / str(mass)
             directory.mkdir()
             with self.subTest(mass=mass), patch.object(self, "base", directory):
-                run = self.prepare_fixture(depth=1, sample=f"HJ_M{mass}", first_sum=sumw,
+                run = self.prepare_fixture(sample=f"HJ_M{mass}", first_sum=sumw,
                                            filenames=[f"GluGluHtoZG_Zto2L_M-{mass}_test.root",
                                                       "child/ignored.root"])
                 inputs = (run / "inputs.txt").read_text().splitlines()
@@ -198,12 +271,12 @@ class BaselineTests(unittest.TestCase):
             self.assertEqual(json.loads((run / "normalization.json").read_text())["weights"]["genEventSumw"], sumw)
 
     def test_wrong_mass_input_is_rejected_before_normalization(self):
-        with self.assertRaisesRegex(SystemExit, "Input mass does not match HJ_M120"):
-            self.prepare_fixture(depth=1, sample="HJ_M120", filenames=["GluGluHtoZG_M-130_test.root"])
+        with self.assertRaisesRegex(SystemExit, "Conflicting Higgs masses"):
+            self.prepare_fixture(sample="HJ_M120", filenames=["GluGluHtoZG_M-130_test.root"])
         self.assertEqual(self.opened, [])
 
     def test_central_m120_uuid_aliases_and_common_normalization(self):
-        run = self.prepare_fixture(sample="ggH_M120", depth=2, limit=0,
+        run = self.prepare_fixture(sample="ggH_M120", limit=0,
                                    filenames=["37ab017b-6b6b-4451-a9cc-f316e27edd50.root",
                                               "0000/second-uuid.root", "0000/deeper/excluded.root"])
         inputs = (run / "inputs.txt").read_text().splitlines()
@@ -224,12 +297,12 @@ class BaselineTests(unittest.TestCase):
         self.assertIn("SAMPLE = ggH_M120\n", (run / "baseline.sub").read_text())
 
     def test_central_m120_wrong_mass_is_rejected(self):
-        with self.assertRaisesRegex(SystemExit, "Input mass does not match ggH_M120"):
+        with self.assertRaisesRegex(SystemExit, "Conflicting Higgs masses"):
             self.prepare_fixture(sample="ggH_M120", filenames=["GluGluHtoZG_M-125_test.root"])
         self.assertEqual(self.opened, [])
 
     def test_central_m130_uuid_aliases_and_selected_normalization(self):
-        run = self.prepare_fixture(sample="ggH_M130", depth=2, limit=1, first_sum=7,
+        run = self.prepare_fixture(sample="ggH_M130", limit=1, first_sum=7,
                                    filenames=["a-uuid.root", "b-uuid.root", "child/deeper/excluded.root"])
         inputs = (run / "inputs.txt").read_text().splitlines()
         rows = [line.split("\t") for line in (run / "jobs.tsv").read_text().splitlines()]
@@ -248,12 +321,12 @@ class BaselineTests(unittest.TestCase):
         self.assertIn("SAMPLE = ggH_M130\n", (run / "baseline.sub").read_text())
 
     def test_central_m130_wrong_mass_is_rejected(self):
-        with self.assertRaisesRegex(SystemExit, "Input mass does not match ggH_M130"):
+        with self.assertRaisesRegex(SystemExit, "Conflicting Higgs masses"):
             self.prepare_fixture(sample="ggH_M130", filenames=["GluGluHtoZG_M-120_test.root"])
         self.assertEqual(self.opened, [])
 
     def test_unselected_wrong_mass_file_is_not_normalized(self):
-        run = self.prepare_fixture(depth=1, sample="HJ_M120", limit=1,
+        run = self.prepare_fixture(sample="HJ_M120", limit=1,
                                    filenames=["a_M-120_test.root", "b_M-130_test.root"])
         self.assertEqual(len(self.opened), 1)
         self.assertEqual(json.loads((run / "normalization.json").read_text())["weights"]["genEventSumw"], 5)
@@ -281,14 +354,25 @@ class BaselineTests(unittest.TestCase):
         self.assertEqual(len(self.opened), 1)
         self.assertEqual(json.loads((run / "normalization.json").read_text())["weights"]["genEventSumw"], 5)
 
-    def test_private_depth_one_excludes_subdirectories(self):
-        run = self.prepare_fixture(depth=1)
-        self.assertEqual(len((run / "inputs.txt").read_text().splitlines()), 1)
-        self.assertEqual(json.loads((run / "normalization.json").read_text())["weights"]["genEventSumw"], 5)
+    def test_depth_two_excludes_deeper_subdirectories(self):
+        run = self.prepare_fixture(limit=0)
+        self.assertEqual(len((run / "inputs.txt").read_text().splitlines()), 2)
+        self.assertTrue(all("deeper" not in url for url in self.opened))
+
+    def test_overlapping_input_and_output_rejected(self):
+        with self.assertRaisesRegex(SystemExit, "must be separate"):
+            self.prepare_fixture(overlap=True)
+        self.assertEqual(self.opened, [])
 
     def test_existing_outputs_are_not_overwritten(self):
         with self.assertRaisesRegex(SystemExit, "already contains"):
             self.prepare_fixture(existing=True)
+
+    def test_existing_campaign_is_not_overwritten(self):
+        with self.assertRaisesRegex(SystemExit, "Campaign directory already exists"):
+            self.prepare_fixture(run_exists=True)
+        self.assertEqual((self.base / "run/normalization.json").read_text(), "existing campaign must be preserved")
+        self.assertEqual(self.opened, [])
 
     def test_invalid_scale_metadata_is_not_assumed(self):
         with self.assertRaisesRegex(SystemExit, "Invalid Runs"):
@@ -426,6 +510,30 @@ file.Close()
         self.assertEqual(result.returncode, 134, result.stderr)
         self.assertIn("exit=134", result.stderr)
         self.assertFalse((sandbox / "pico.root").exists())
+        self.assertFalse(list(sandbox.glob("baseline_work.*")))
+
+    def test_2018_worker_uses_nanoaod9_scratch_and_matching_norm(self):
+        helper, sandbox = self.worker_fixture(converter_exit=134)
+        program = self.base / "nano2pico/run/process_nano.exe"
+        program.write_text("""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+args = dict(zip(sys.argv[1::2], sys.argv[2::2]))
+norm = json.loads(Path(args["--norm"]).read_text())
+Path(os.environ["BASELINE_TEST_CAPTURE"]).write_text(json.dumps({"args": args, "norm": norm}))
+sys.exit(134)
+""")
+        capture = sandbox / "converter_args.json"
+        result = subprocess.run(["bash", str(helper / "run_baseline.sh"), "2018", "uuid.root",
+                                 "Higgs__RunIISummer20UL18NanoAODv9__abc.root", "pico.root", "normalization.json"],
+                                cwd=sandbox, capture_output=True, text=True,
+                                env=dict(os.environ, BASELINE_TEST_CAPTURE=str(capture)))
+        self.assertEqual(result.returncode, 134, result.stderr)
+        record = json.loads(capture.read_text())
+        self.assertIn("/NanoAODv9/nano/2018/mc", record["args"]["--in_dir"])
+        self.assertNotIn("NanoAODv12", record["args"]["--in_dir"])
+        self.assertEqual(record["args"]["--nent"], "-1")
+        self.assertEqual(record["norm"][record["args"]["--in_dir"]]["Higgs"]["genEventSumw"], 13)
         self.assertFalse(list(sandbox.glob("baseline_work.*")))
 
 

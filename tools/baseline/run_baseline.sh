@@ -11,7 +11,11 @@ LOCAL_NANO="$2"
 NANO_NAME="$3"
 LOCAL_PICO="$4"
 NORMALIZATION="$5"
-[[ "$YEAR" == 2022 ]] || { echo "ERROR: unsupported year: $YEAR" >&2; exit 2; }
+case "$YEAR" in
+    2018) NANO_VERSION=9 ;;
+    2022) NANO_VERSION=12 ;;
+    *) echo "ERROR: unsupported year: $YEAR" >&2; exit 2 ;;
+esac
 [[ "$NANO_NAME" != */* && "$NANO_NAME" == *.root &&
    "$LOCAL_PICO" != */* && "$LOCAL_PICO" == *.root ]] ||
     { echo "ERROR: Nano alias/output must be ROOT basenames" >&2; exit 2; }
@@ -30,7 +34,7 @@ LOCAL_PICO="$PWD/$LOCAL_PICO"
 WORK_DIR="$(mktemp -d "$PWD/baseline_work.XXXXXX")"
 # Only this worker-created scratch directory is removed.
 trap 'rm -rf -- "$WORK_DIR"' EXIT
-WORK_NANO_DIR="$WORK_DIR/NanoAODv12/nano/$YEAR/mc"
+WORK_NANO_DIR="$WORK_DIR/NanoAODv${NANO_VERSION}/nano/$YEAR/mc"
 N2P_OUT_DIR="$WORK_DIR/zgamma"
 RAW_PICO="$N2P_OUT_DIR/raw_pico/raw_pico_$NANO_NAME"
 BASELINE_PICO="$WORK_DIR/baseline.root"
