@@ -15,8 +15,7 @@ bash submit_baseline.sh INPUT_DIR OUTPUT_DIR [CAMPAIGN] [FILE_LIMIT] [--dry-run|
 Only the input NanoAOD directory and output pico directory are required.
 Year and sample selectors are no longer command arguments. Supported inputs
 are 2022 HJ MiNNLO/central ggH POWHEG at M120/M125/M130 (NanoAODv12), and
-2018 UL central ggH POWHEG at M125 (NanoAODv9). Other Run-2 samples, including
-2018 HJ, are not enabled by this change.
+2018 UL HJ MiNNLO and central ggH POWHEG at M125 (NanoAODv9).
 
 - `INPUT_DIR`: the existing NanoAOD directory, not an individual ROOT file.
 - `OUTPUT_DIR`: the chosen destination for the final baseline picos.
@@ -53,6 +52,7 @@ Recognized input conventions include:
 | `/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/2022/M120` | HJ MiNNLO, 2022, M120 |
 | `/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/2022/M125` | HJ MiNNLO, 2022, M125 |
 | `/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/2022/M130` | HJ MiNNLO, 2022, M130 |
+| `/eos/user/j/junhyuk/ggF_MiNNLO_NanoAOD/2018/M125` with UL18 NanoAODv9 filenames | HJ MiNNLO, 2018 UL, M125 |
 | `/eos/user/j/junhyuk/ggH_qme_central/2022_M120` | Central POWHEG, 2022, M120 |
 | `/eos/user/j/junhyuk/ggH_qme_central/2022_M130` | Central POWHEG, 2022, M130 |
 | CMS EOS dataset path containing `Run3Summer22NanoAODv12/GluGluHtoZG_Zto2L_M-125_..._powheg-pythia8` | Central POWHEG, 2022, M125 |
@@ -66,11 +66,11 @@ being silently renamed. Naming checks are not a substitute for validating
 the true production provenance of the files.
 
 The 2018 route also requires explicit UL18 and NanoAODv9 markers; a directory
-named only `2018_M125` cannot distinguish UL from pre-UL inputs. Its local alias
+named only `2018_M125` cannot distinguish UL from pre-UL inputs. The central alias
 preserves `GluGluHToZG_ZToLL_M-125_TuneCP5_13TeV-powheg-pythia8` and
-`RunIISummer20UL18NanoAODv9`, so nano2pico selects the 2018 UL settings rather
-than 2022 corrections or 13.6 TeV cross-section conventions. The worker's
-input path is `NanoAODv9/nano/2018/mc`, not `NanoAODv12/nano/2018/mc`.
+the HJ alias uses `GluGluHtoZG_ZtoLL_M-125_TuneCP5_13TeV_powhegMiNNLO-pythia8`.
+Both aliases include `RunIISummer20UL18NanoAODv9`; the worker's input path is
+`NanoAODv9/nano/2018/mc`.
 
 Discovery is bounded to **maxdepth 2** for every input: top-level ROOT files
 and one subdirectory level, not deeper folders. This replaces the former

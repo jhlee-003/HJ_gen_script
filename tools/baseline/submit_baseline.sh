@@ -4,7 +4,7 @@ trap 'echo "ERROR: baseline preparation/submission failed (exit=$?, line=$LINENO
 
 if [[ "$#" -lt 2 || "$#" -gt 5 ]]; then
     echo "Usage: $0 INPUT_DIR OUTPUT_DIR [CAMPAIGN] [FILE_LIMIT] [--dry-run|--submit]" >&2
-    echo "  Use EOS directories for one 2022 HJ/ggH mass or 2018 UL ggH M125 NanoAODv9." >&2
+    echo "  Use EOS directories for one 2022 HJ/ggH sample or 2018 UL HJ/ggH M125 NanoAODv9." >&2
     echo "  CAMPAIGN defaults to the output directory basename; omit FILE_LIMIT for all inputs." >&2
     exit 2
 fi
@@ -115,10 +115,16 @@ def infer_sample(input_dir, names):
         raise ValueError("Cannot identify one HJ MiNNLO or central ggH POWHEG sample; inputs are ambiguous or mixed")
     kind, mass = next(iter(kinds)), next(iter(masses))
     if year == "2018":
-        if kind != "ggH" or mass != "125":
-            raise ValueError("2018 support is currently limited to central ggH M125")
+        if mass != "125":
+            raise ValueError("2018 support is currently limited to HJ and central ggH M125")
         if not ("RunIISummer20UL18" in text or "UL2018" in text) or versions != {"9"}:
             raise ValueError("2018 inputs must explicitly identify UL18 and NanoAODv9")
+        if kind == "HJ":
+            private_hj_path = Path(input_dir).parts[-3:] == ("ggF_MiNNLO_NanoAOD", "2018", "M125")
+            if not private_hj_path and "__PrvGrid" not in text:
+                raise ValueError("2018 HJ inputs must identify the private-gridpack production")
+            dataset = "GluGluHtoZG_ZtoLL_M-125_TuneCP5_13TeV_powhegMiNNLO-pythia8"
+            return year, "HJ_M125", dataset, "__PrvGrid"
         dataset = "GluGluHToZG_ZToLL_M-125_TuneCP5_13TeV-powheg-pythia8"
         return year, "ggH_M125", dataset, ""
     generator = "powhegMiNNLO-pythia8" if kind == "HJ" else "powheg-pythia8"
@@ -212,8 +218,12 @@ weights.update({f"LHEScaleSumw{i}": value for i, value in enumerate(scales)})
 
 rows = []
 pico_label = f"{sample.split('_M', 1)[0]}_{year}_M-{sample.split('_M', 1)[1]}"
-nano_tag = ("RunIISummer20UL18NanoAODv9__106X_upgrade2018_realistic_v16_L1v1-v1"
-            if year == "2018" else "Run3Summer22NanoAODv12__130X_mcRun3_2022_realistic_v5")
+if year == "2018":
+    nano_tag = "RunIISummer20UL18NanoAODv9__106X_upgrade2018_realistic_v16_L1v1"
+    if sample == "ggH_M125":
+        nano_tag += "-v1"
+else:
+    nano_tag = "Run3Summer22NanoAODv12__130X_mcRun3_2022_realistic_v5"
 for url in sources:
     # A short ID is only for unique filenames, not a provenance/version check.
     file_id = hashlib.sha256(url.encode()).hexdigest()[:20]

@@ -18,6 +18,7 @@ HELPER = Path(__file__).resolve().parents[1]
 UL18_DATASET = "GluGluHToZG_ZToLL_M-125_TuneCP5_13TeV-powheg-pythia8"
 UL18_INPUT = ("/eos/cms/store/mc/RunIISummer20UL18NanoAODv9/" + UL18_DATASET +
               "/NANOAODSIM/106X_upgrade2018_realistic_v16_L1v1-v1")
+UL18_HJ_DATASET = "GluGluHtoZG_ZtoLL_M-125_TuneCP5_13TeV_powhegMiNNLO-pythia8"
 try:
     import ROOT
     ROOT.gROOT.SetBatch(True)
@@ -163,9 +164,9 @@ class BaselineTests(unittest.TestCase):
     def prepare_fixture(self, limit=1, existing=False, bad=None, bad_index=0,
                         sample="ggH", filenames=None, first_sum=5, overlap=False, run_exists=False, year="2022"):
         mass = sample.split("_M", 1)[1] if "_M" in sample else "125"
-        source_name = (f"ggF_MiNNLO_NanoAOD/2022/M{mass}" if sample.startswith("HJ_M")
+        source_name = (f"ggF_MiNNLO_NanoAOD/{year}/M{mass}" if sample.startswith("HJ_M")
                        else f"ggH_qme_central/2022_M{mass}")
-        if year == "2018":
+        if year == "2018" and not sample.startswith("HJ_M"):
             source_name = "RunIISummer20UL18NanoAODv9/" + UL18_DATASET
         inputs = self.base / source_name
         inputs.mkdir(parents=True)
@@ -242,6 +243,23 @@ class BaselineTests(unittest.TestCase):
             self.assertNotIn("13p6TeV", row[2])
             self.assertTrue(row[3].startswith("pico_baseline_ggH_2018_M-125_"))
         self.assertIn("YEAR = 2018\nSAMPLE = ggH_M125\n", (run / "baseline.sub").read_text())
+
+    def test_2018_private_hj_preparation_uses_producer_sample_name(self):
+        nano_name = (UL18_HJ_DATASET + "__RunIISummer20UL18__PrvGrid_NanoAODv9-"
+                     "106X_upgrade2018_realistic_v16_L1v1__privateProduction__condor-123__job-1.root")
+        run = self.prepare_fixture(year="2018", sample="HJ_M125", filenames=[nano_name])
+        norm = json.loads((run / "normalization.json").read_text())
+        self.assertEqual((norm["year"], norm["sample"], norm["dataset"]),
+                         ("2018", "HJ_M125", UL18_HJ_DATASET))
+        self.assertEqual(norm["weights"]["genEventSumw"], 5)
+        source, basename, alias, pico = (run / "jobs.tsv").read_text().strip().split("\t")
+        self.assertEqual(self.opened, [source])
+        self.assertTrue(source.endswith("/ggF_MiNNLO_NanoAOD/2018/M125/" + nano_name))
+        self.assertEqual(basename, nano_name)
+        self.assertTrue(alias.startswith(UL18_HJ_DATASET + "__RunIISummer20UL18NanoAODv9__"))
+        self.assertIn("__PrvGrid__", alias)
+        self.assertTrue(pico.startswith("pico_baseline_HJ_2018_M-125_"))
+        self.assertIn("YEAR = 2018\nSAMPLE = HJ_M125\n", (run / "baseline.sub").read_text())
 
     def test_private_gridpack_mass_labels_and_independent_normalization(self):
         preparations = []
