@@ -5,7 +5,8 @@ Required: --sample1-name, --sample1-location, --sample1-type {ggH,HJ},
           --sample2-name, --sample2-location, --sample2-type {ggH,HJ}.
 Optional: --sample3-name, --sample3-location, --sample3-type (all three together),
           --output-prefix NAME, --max-depth N (default: 1),
-          --higgs-mass MASS_GEV (reference line only, default: 125).
+          --higgs-mass MASS_GEV (reference line only, default: 125),
+          --year YEAR (collision-energy label only, default: 2022).
 ggH uses weight; HJ uses weight/w_nnlo, independently for each sample.
 No extra selections. One unit-area 3x2 PNG; ratios = samples 2 and 3 / sample 1.
 """
@@ -131,7 +132,7 @@ def draw_plots(root, central_histograms, private_histograms, label, output, even
                panels=None, columns=None, panel_size=(900, 600), reference_lines=None,
                legend_text_size=0.060, y_title_x=0.065,
                sample_names=("[Central] ggH_qme", "[Priavate] HJ (MiNNLO)"),
-               ratio_title="Private / Central", third_histograms=None):
+               ratio_title="Private / Central", third_histograms=None, energy_label="13.6 TeV"):
     """Reference-style overlays and ratio pads, without global title/cut notes."""
     if panels is None:
         panels = PANELS
@@ -257,7 +258,7 @@ def draw_plots(root, central_histograms, private_histograms, label, output, even
         energy.SetTextFont(42)
         energy.SetTextAlign(31)
         energy.SetTextSize(0.052)
-        energy.DrawLatex(0.95, 0.935, "13.6 TeV")
+        energy.DrawLatex(0.95, 0.935, energy_label)
         keep.extend((names, counts, cms, energy))
         top.RedrawAxis()
         bottom.cd()
@@ -408,6 +409,9 @@ def parse_arguments(argv=None):
                         help="PNG filename prefix inside plots/; default uses all sample names.")
     parser.add_argument("--max-depth", type=positive_depth, default=1,
                         help="Input search depth for all samples: 1=direct files, 2=one subdirectory level.")
+    parser.add_argument("--year", type=int, choices=(2016, 2017, 2018, 2022, 2023, 2024), default=2022,
+                        help="Collision-energy label only: 13 TeV for Run 2, 13.6 TeV for Run 3. "
+                             "Input paths, weights and selections are unchanged (default: 2022).")
     parser.add_argument("--higgs-mass", type=positive_mass, default=125., metavar="MASS_GEV",
                         help="Position of the m(llgamma) reference line in GeV (default: 125). "
                              "Does not select events or change the 100-150 GeV display range.")
@@ -567,7 +571,8 @@ def main():
                    reference_lines={"m_ll": 91.2, "m_llgamma": args.higgs_mass}, legend_text_size=0.040,
                    sample_names=sample_names,
                    ratio_title="Samples / 1" if "Third" in samples else "Sample 2 / 1",
-                   third_histograms=samples.get("Third"))
+                   third_histograms=samples.get("Third"),
+                   energy_label="13 TeV" if args.year <= 2018 else "13.6 TeV")
         print("Saved " + str(output))
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         parser.exit(1, "Kinematic plotting failed: {}\n".format(error))

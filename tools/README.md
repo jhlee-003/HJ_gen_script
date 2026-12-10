@@ -81,6 +81,11 @@ or `130` to move the m(llgamma) line to that mass; its default is 125 GeV.
 This argument changes only the reference line, not event selection, weights,
 binning or the 100-150 GeV m(llgamma) range. In a mass-point loop, use
 `--higgs-mass "$MASS"` with the matching input directories and output prefix.
+Both BDT and kinematics plotters accept `--year 2018` to label Run 2 plots
+as 13 TeV. The default is `--year 2022` (13.6 TeV). This changes only the
+collision-energy label; supply year-specific input directories and output
+prefixes explicitly. It does not change weights, variables or selections.
+
 Each `ggH` sample uses `weight`; each `HJ` sample uses `weight / w_nnlo`.
 Sample names become legends. The same optional `--sample3-name`,
 `--sample3-location`, `--sample3-type` group is supported; all three must be

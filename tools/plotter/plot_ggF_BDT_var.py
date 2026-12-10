@@ -4,7 +4,7 @@
 Required: --sample1-name, --sample1-location, --sample1-type {ggH,HJ},
           --sample2-name, --sample2-location, --sample2-type {ggH,HJ}.
 Optional: --sample3-name, --sample3-location, --sample3-type (all three together),
-          --output-prefix NAME, --max-depth N (default: 1).
+          --output-prefix NAME, --max-depth N (default: 1), --year YEAR (default: 2022).
 ggH uses weight; HJ uses weight/w_nnlo, independently for each sample.
 No extra selections. Three unit-area PNGs; ratios = samples 2 and 3 / sample 1.
 """
@@ -271,7 +271,7 @@ def draw_plots(root, central_histograms, private_histograms, label, output, even
                panels=None, columns=None, panel_size=(900, 600), reference_lines=None,
                legend_text_size=0.060, y_title_x=0.065,
                sample_names=("[Central] ggH_qme", "[Priavate] HJ (MiNNLO)"),
-               ratio_title="Private / Central", third_histograms=None):
+               ratio_title="Private / Central", third_histograms=None, energy_label="13.6 TeV"):
     """Reference-style overlays and ratio pads, without global title/cut notes."""
     if panels is None:
         panels = PANELS
@@ -396,7 +396,7 @@ def draw_plots(root, central_histograms, private_histograms, label, output, even
         energy.SetTextFont(42)
         energy.SetTextAlign(31)
         energy.SetTextSize(0.052)
-        energy.DrawLatex(0.95, 0.935, "13.6 TeV")
+        energy.DrawLatex(0.95, 0.935, energy_label)
         keep.extend((names, counts, cms, energy))
         top.RedrawAxis()
         bottom.cd()
@@ -555,6 +555,9 @@ def parse_arguments(argv=None):
                         help="PNG filename prefix inside plots/; default uses all sample names.")
     parser.add_argument("--max-depth", type=positive_depth, default=1,
                         help="Input search depth for all samples: 1=direct files, 2=one subdirectory level.")
+    parser.add_argument("--year", type=int, choices=(2016, 2017, 2018, 2022, 2023, 2024), default=2022,
+                        help="Collision-energy label only: 13 TeV for Run 2, 13.6 TeV for Run 3. "
+                             "Input paths, weights and selections are unchanged (default: 2022).")
     args = parser.parse_args(argv)
     third = (args.sample3_name, args.sample3_location, args.sample3_type)
     if any(value is not None for value in third) and any(value is None for value in third):
@@ -709,7 +712,8 @@ def main():
                        panels=panels, y_title_x=0.11,
                        sample_names=sample_names,
                        ratio_title="Samples / 1" if "Third" in samples else "Sample 2 / 1",
-                       third_histograms=samples["Third"][start:stop] if "Third" in samples else None)
+                       third_histograms=samples["Third"][start:stop] if "Third" in samples else None,
+                       energy_label="13 TeV" if args.year <= 2018 else "13.6 TeV")
             print("Saved " + str(output))
             start = stop
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
